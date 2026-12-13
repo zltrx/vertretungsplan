@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vertretungsplan</title>
+<meta name="claude:search" content="Vertretungsplan-App für Schulen. Admins legen mit Schul-ID und Passwort Fächer, Lehrer und Klassen-Stundenpläne an, tragen fehlende Lehrer ein und sehen automatisch Entfall oder Vertretung. Schüler sehen den Plan mit eigenem Passwort. Schlichtes helles und dunkles Design.">
+<style>
+:root{--bg:#f5f6f9;--c:#fff;--t:#1c2230;--m:#667085;--p:#2556d9;--b:#dde1e8;--ok:#e1f5e8;--no:#fde3e3;--vt:#fff0d0;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171f;--c:#1d212c;--t:#e8ebf2;--m:#9aa3b5;--p:#7aa2ff;--b:#323848;--ok:#1d3a28;--no:#4a2326;--vt:#4a3a17}}
+:root[data-theme="dark"]{--bg:#14171f;--c:#1d212c;--t:#e8ebf2;--m:#9aa3b5;--p:#7aa2ff;--b:#323848;--ok:#1d3a28;--no:#4a2326;--vt:#4a3a17}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+#app{max-width:980px;margin:0 auto;padding:14px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:14px;margin:12px 0}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 8px}
+input,select,textarea,button{font:inherit;color:var(--t);background:var(--bg);border:1px solid var(--b);border-radius:8px;padding:7px 9px;max-width:100%}
+textarea{width:100%;min-height:80px}
+button{cursor:pointer;background:var(--c)}button.p{background:var(--p);color:#fff;border-color:var(--p)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{justify-content:space-between}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button.on{background:var(--p);color:#fff;border-color:var(--p)}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--b);border-radius:99px;padding:3px 10px;margin:3px}
+.chip b{cursor:pointer;color:var(--m)}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--b);padding:6px;text-align:left;vertical-align:top}
+.g td select{width:100%;min-width:92px;font-size:13px;padding:4px;margin-bottom:3px;display:block}
+.bd{display:inline-block;border-radius:6px;padding:2px 8px;font-size:13px}.normal{background:var(--ok)}.entfall{background:var(--no)}.vertretung{background:var(--vt)}
+.m{color:var(--m);font-size:13px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--t);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9}
+</style></head><body><div id="app"></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DAYS=['Mo','Di','Mi','Do','Fr'],H=8,uid=()=>Math.random().toString(36).slice(2,8);
+let S=null,role=null,db=null,reg=false,tab='subj',cur=null,scls=null,unsub=null;
+const iso=d=>d.toLocaleDateString('sv');
+let date=(()=>{const d=new Date();while([0,6].includes(d.getDay()))d.setDate(d.getDate()+1);return iso(d)})();
+const nm=(l,id)=>(l.find(x=>x.id===id)||{}).name||'';
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2600)}
+async function save(){try{await FB.save(S.id,JSON.parse(JSON.stringify(S)))}catch(e){toast('Speichern fehlgeschlagen')}}
+async function login(){
+  const id=$('#sid').value.trim().toLowerCase().replace(/[^a-z0-9-]/g,''),pw=$('#pw').value;
+  if(!id||!pw)return toast('Schul-ID und Passwort eingeben');
+  try{
+    if(reg){const p2=$('#pw2').value;
+      if(pw.length<6||p2.length<6)return toast('Beide Passwörter brauchen mindestens 6 Zeichen');
+      if(p2===pw)return toast('Zwei verschiedene Passwörter nötig');
+      S={id,subj:[],teachers:[],classes:[],abs:{},ov:{},note:{},ready:false};await FB.register(id,pw,p2,S);role='admin';
+    }else{const r=await FB.login(id,pw);if(!r)return toast('Schul-ID oder Passwort falsch');role=r==='admin'?'admin':'student';
+      let d;try{d=await FB.get(id)}catch(e){await FB.out();role=null;return toast(e.message==='locked'?'Der Plan ist noch nicht freigegeben':'Fehler beim Laden')}
+      if(!d){await FB.out();role=null;return toast('Schule nicht gefunden')}
+      S=JSON.parse(JSON.stringify(d));}
+  }catch(e){return toast(e.message==='taken'?'Diese Schul-ID ist schon vergeben':'Fehler: '+(e.code||e.message))}
+  if(role==='student')unsub=FB.watch(S.id,d=>{S=JSON.parse(JSON.stringify(d));render()});
+  tab=!S.subj.length?'subj':!S.teachers.length?'teach':!S.classes.length?'cls':'plan';cur=S.classes[0]?.id;scls=cur;render();
+}
+function out(){if(unsub)unsub();FB.out();S=null;role=null;render()}
+function plan(d){
+  const wd=(new Date(d+'T12:00').getDay()+6)%7;if(wd>4)return null;
+  const abs=S.abs[d]||[],rows=[],used={};
+  for(let h=0;h<H;h++){
+    const busy=new Set();S.classes.forEach(c=>{const e=(c.tt[wd]||{})[h];if(e&&e.t)busy.add(e.t)});
+    const free0=S.teachers.filter(t=>!abs.includes(t.id)&&!busy.has(t.id));
+    S.classes.forEach(c=>{
+      const e=(c.tt[wd]||{})[h];if(!e||(!e.s&&!e.t))return;
+      const ov=S.ov[d+'|'+c.id+'|'+h]||{},isAbs=abs.includes(e.t);let st='normal',tch=e.t;
+      if(isAbs){const f=free0.filter(t=>!(used[h]||[]).includes(t.id)).sort((a,b)=>(b.subs.includes(e.s)?1:0)-(a.subs.includes(e.s)?1:0));
+        if(f.length){st='vertretung';tch=f[0].id;(used[h]=used[h]||[]).push(f[0].id)}else st='entfall'}
+      if(ov.m==='entfall')st='entfall';else if(ov.m==='normal'){st='normal';tch=e.t}else if((ov.m||'').startsWith('t:')){st='vertretung';tch=ov.m.slice(2)}
+      rows.push({c,h,e,st,tch,ov,isAbs,free:free0,key:d+'|'+c.id+'|'+h});
+    });}
+  return rows;
+}
+function badge(r){return r.st==='entfall'?'<span class="bd entfall">Entfall</span>':r.st==='vertretung'?'<span class="bd vertretung">Vertretung: '+esc(nm(S.teachers,r.tch))+'</span>':'<span class="bd normal">Findet statt</span>'}
+function loginHTML(){return `<div class="card" style="max-width:420px;margin:8vh auto"><h1>🏫 Vertretungsplan</h1><p class="m">${reg?'Neue Schule anlegen':'Mit Schul-ID und Passwort anmelden'}</p>
+<div style="display:grid;gap:8px"><input id="sid" placeholder="Schul-ID (z. B. gym-weissenfels)" autocapitalize="off">
+<input id="pw" type="password" placeholder="${reg?'Admin-Passwort':'Passwort'}">${reg?'<input id="pw2" type="password" placeholder="Schüler-Passwort">':''}
+<button class="p" onclick="login()">${reg?'Schule anlegen':'Anmelden'}</button>
+<button onclick="reg=!reg;render()">${reg?'Zurück zur Anmeldung':'Neue Schule anlegen'}</button></div>
+</div>`}
+function hdr(){return `<div class="row sp"><h1>🏫 ${esc(S.id)} <span class="m">${role==='admin'?'Admin':'Schüler'}</span></h1><button onclick="out()">Abmelden</button></div>`}
+function dateInp(){return `<input type="date" value="${date}" onchange="date=this.value;render()">`}
+function studentHTML(){
+  if(!scls)scls=S.classes[0]?.id;const rows=(plan(date)||[]).filter(r=>r.c.id===scls),n=S.note[date];
+  return hdr()+`<div class="card"><div class="row"><select onchange="scls=this.value;render()">${S.classes.map(c=>`<option value="${c.id}" ${c.id===scls?'selected':''}>${esc(c.name)}</option>`).join('')}</select>${dateInp()}</div>
+${plan(date)===null?'<p>Am Wochenende ist kein Unterricht.</p>':`<div class="w"><table><tr><th>Std.</th><th>Fach</th><th>Lehrer</th><th>Status</th><th>Hinweis</th></tr>
+${rows.map(r=>`<tr><td>${r.h+1}</td><td>${esc(nm(S.subj,r.e.s))}</td><td>${esc(nm(S.teachers,r.tch))}</td><td>${badge(r)}</td><td>${esc(r.ov.task||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="m">Kein Unterricht eingetragen.</td></tr>'}</table></div>`}</div>
+${n?`<div class="card"><h2>Zusatzinfos</h2><div style="white-space:pre-wrap">${esc(n)}</div></div>`:''}`}
+function adminHTML(){
+  const lock={teach:!S.subj.length,cls:!S.teachers.length,plan:!S.classes.length};
+  const T=[['subj','1 Fächer'],['teach','2 Lehrer'],['cls','3 Klassen'],['plan','Vertretung']];
+  return hdr()+`<div class="tabs">${T.map(([k,l])=>`<button class="${tab===k?'on':''}" ${lock[k]?'disabled':''} onclick="tab='${k}';render()">${l}</button>`).join('')}</div>`+({subj,teach,cls,plan:planTab}[tab])()}
+function subj(){return `<div class="card"><h2>Fächer</h2><div class="row"><input id="n1" placeholder="Fach, z. B. Mathe"><button class="p" onclick="add('subj','n1')">Hinzufügen</button></div>
+<div>${S.subj.map(s=>`<span class="chip">${esc(s.name)}<b onclick="del('subj','${s.id}')">×</b></span>`).join('')}</div></div>`}
+function teach(){return `<div class="card"><h2>Lehrer</h2><div class="row"><input id="n2" placeholder="Name"><button class="p" onclick="add('teachers','n2')">Hinzufügen</button></div>
+<table>${S.teachers.map(t=>`<tr><td>${esc(t.name)}</td><td>${S.subj.map(s=>`<label class="chip"><input type="checkbox" ${t.subs.includes(s.id)?'checked':''} onchange="tsub('${t.id}','${s.id}')">${esc(s.name)}</label>`).join('')}</td><td><b style="cursor:pointer" onclick="del('teachers','${t.id}')">×</b></td></tr>`).join('')}</table></div>`}
+function cls(){const c=S.classes.find(x=>x.id===cur)||S.classes[0];
+  return `<div class="card"><h2>Klassen</h2><div class="row"><input id="n3" placeholder="Klasse, z. B. 7a"><button class="p" onclick="add('classes','n3')">Hinzufügen</button>
+${S.classes.length?`<select onchange="cur=this.value;render()">${S.classes.map(x=>`<option value="${x.id}" ${c&&x.id===c.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select><button onclick="del('classes','${c.id}')">Klasse löschen</button>`:''}</div></div>
+${c?`<div class="card"><h2>Stundenplan ${esc(c.name)}</h2><div class="w"><table class="g"><tr><th></th>${DAYS.map(d=>`<th>${d}</th>`).join('')}</tr>
+${Array.from({length:H},(_,h)=>`<tr><td>${h+1}</td>${DAYS.map((_,d)=>{const e=(c.tt[d]||{})[h]||{};return `<td><select onchange="cell('${c.id}',${d},${h},'s',this.value)"><option value="">– Fach –</option>${S.subj.map(s=>`<option value="${s.id}" ${e.s===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select><select onchange="cell('${c.id}',${d},${h},'t',this.value)"><option value="">– Lehrer –</option>${S.teachers.map(t=>`<option value="${t.id}" ${e.t===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select></td>`}).join('')}</tr>`).join('')}</table></div></div>`:''}`}
+function planTab(){
+  const rows=plan(date),abs=S.abs[date]||[];
+  const sh=(rows||[]).filter(r=>r.isAbs||r.ov.m||r.ov.task);
+  return `<div class="card"><div class="row sp"><div class="row">${dateInp()}</div>
+<button class="${S.ready?'':'p'}" onclick="S.ready=!S.ready;save();render()">${S.ready?'Schüler-Zugang sperren':'Schüler-Zugang freigeben'}</button></div>
+<p class="m">${S.ready?'Schüler sind freigeschaltet: Schul-ID und Schüler-Passwort weitergeben.':'Noch nicht freigegeben. Schüler können sich erst nach der Freigabe anmelden.'}</p></div>
+${rows===null?'<div class="card">Am Wochenende ist kein Unterricht.</div>':`<div class="card"><h2>Fehlende Lehrer</h2>${S.teachers.map(t=>`<label class="chip"><input type="checkbox" ${abs.includes(t.id)?'checked':''} onchange="tabs('${t.id}')">${esc(t.name)}</label>`).join('')}</div>
+<div class="card"><h2>Betroffene Stunden</h2><div class="w"><table><tr><th>Std.</th><th>Klasse</th><th>Fach</th><th>Lehrer</th><th>Status</th><th>Ändern</th><th>Aufgabe/Hinweis</th></tr>
+${sh.map(r=>`<tr><td>${r.h+1}</td><td>${esc(r.c.name)}</td><td>${esc(nm(S.subj,r.e.s))}</td><td>${esc(nm(S.teachers,r.e.t))}</td><td>${badge(r)}</td>
+<td><select onchange="ov('${r.key}','m',this.value)"><option value="">Automatisch</option><option value="entfall" ${r.ov.m==='entfall'?'selected':''}>Entfall</option><option value="normal" ${r.ov.m==='normal'?'selected':''}>Findet statt</option>${S.teachers.filter(t=>r.free.some(f=>f.id===t.id)||r.ov.m==='t:'+t.id).map(t=>`<option value="t:${t.id}" ${r.ov.m==='t:'+t.id?'selected':''}>Vertretung: ${esc(t.name)}</option>`).join('')}</select></td>
+<td><input value="${esc(r.ov.task||'')}" placeholder="z. B. Aufgabe S. 42" onchange="ov('${r.key}','task',this.value)"></td></tr>`).join('')||'<tr><td colspan="7" class="m">Keine betroffenen Stunden. Fehlende Lehrer oben markieren.</td></tr>'}</table></div>
+<p class="m">Automatisch: freie Lehrer (bevorzugt mit passendem Fach) übernehmen, sonst Entfall.</p></div>
+<div class="card"><h2>Zusatzinfos für Schüler (unter dem Plan)</h2><textarea onchange="S.note[date]=this.value;save()">${esc(S.note[date]||'')}</textarea></div>`}`}
+function add(k,i){const v=$('#'+i).value.trim();if(!v)return;const o={id:uid(),name:v};if(k==='teachers')o.subs=[];if(k==='classes'){o.tt={};cur=o.id}S[k].push(o);save();render()}
+function del(k,id){S[k]=S[k].filter(x=>x.id!==id);if(k==='classes')cur=S.classes[0]?.id;save();render()}
+function tsub(t,s){const x=S.teachers.find(a=>a.id===t);x.subs=x.subs.includes(s)?x.subs.filter(a=>a!==s):[...x.subs,s];save()}
+function cell(c,d,h,k,v){const o=S.classes.find(x=>x.id===c);o.tt[d]=o.tt[d]||{};o.tt[d][h]=o.tt[d][h]||{};o.tt[d][h][k]=v;save()}
+function tabs(t){const a=S.abs[date]||[];S.abs[date]=a.includes(t)?a.filter(x=>x!==t):[...a,t];save();render()}
+function ov(k,f,v){S.ov[k]=S.ov[k]||{};S.ov[k][f]=v;save();render()}
+function render(){$('#app').innerHTML=S?(role==='admin'?adminHTML():studentHTML()):loginHTML()}
+render();
+</script><script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyAKJwDXCZjo13Gd8cbH82QjI3L6yLaSbWc",authDomain:"vertretungsplan-2c64d.firebaseapp.com",projectId:"vertretungsplan-2c64d",storageBucket:"vertretungsplan-2c64d.firebasestorage.app",messagingSenderId:"834849701391",appId:"1:834849701391:web:2c722236d0678c46996d7a"});
+const auth=getAuth(app),fs=getFirestore(app),em=(id,r)=>id+'.'+r+'@vertretungsplan.example';
+window.FB={
+  async register(id,pa,ps,data){
+    try{await createUserWithEmailAndPassword(auth,em(id,'schueler'),ps)}catch(e){if(e.code==='auth/email-already-in-use')throw new Error('taken');throw e}
+    await signOut(auth);await createUserWithEmailAndPassword(auth,em(id,'admin'),pa);await setDoc(doc(fs,'schools',id),data)},
+  async login(id,pw){for(const r of ['admin','schueler']){try{await signInWithEmailAndPassword(auth,em(id,r),pw);return r}catch(e){}}return null},
+  async get(id){try{const x=await getDoc(doc(fs,'schools',id));return x.exists()?x.data():null}catch(e){if(e.code==='permission-denied')throw new Error('locked');throw e}},
+  save:(id,d)=>setDoc(doc(fs,'schools',id),d),
+  watch:(id,cb)=>onSnapshot(doc(fs,'schools',id),x=>{if(x.exists())cb(x.data())},()=>{}),
+  out:()=>signOut(auth)
+};
+</script>
+</body></html>
