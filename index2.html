@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vertretungsplan</title>
+<style>
+:root{--bg:#fff;--c:#fff;--t:#111;--m:#6b6b6b;--p:#111;--pt:#fff;--b:#e2e2e2;--ok:#eef7ef;--no:#fbeaea;--vt:#fdf4e1}
+[data-theme=dunkel]{--bg:#0e0e0e;--c:#171717;--t:#f2f2f2;--m:#9a9a9a;--p:#f2f2f2;--pt:#0e0e0e;--b:#2e2e2e;--ok:#14281a;--no:#321a1a;--vt:#332a12}
+[data-theme=blau]{--bg:#f2f6ff;--c:#fff;--t:#0f1b33;--m:#5b6b8c;--p:#1f4fd8;--pt:#fff;--b:#d5dff5}
+[data-theme=gruen]{--bg:#f1f8f4;--c:#fff;--t:#12261b;--m:#587265;--p:#1f7a4d;--pt:#fff;--b:#d3e6db}
+[data-theme=violett]{--bg:#f6f3fc;--c:#fff;--t:#201533;--m:#6e6288;--p:#6a3fd0;--pt:#fff;--b:#e0d8f2}
+[data-theme=sand]{--bg:#faf6ef;--c:#fffdf9;--t:#2b2418;--m:#7a6e5a;--p:#b4561b;--pt:#fff;--b:#eadfcc}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 Inter,"Segoe UI",-apple-system,system-ui,sans-serif}
+#app{max-width:1040px;margin:0 auto;padding:18px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:16px;margin:14px 0}
+h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}h2{font-size:15px;font-weight:600;margin:0 0 10px}
+input,select,textarea,button{font:inherit;color:var(--t);background:var(--c);border:1px solid var(--b);border-radius:6px;padding:7px 10px;max-width:100%}
+textarea{width:100%;min-height:80px}
+button{cursor:pointer}button.p{background:var(--p);color:var(--pt);border-color:var(--p)}button:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{justify-content:space-between}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}.tabs button.on{background:var(--p);color:var(--pt);border-color:var(--p)}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--b);border-radius:99px;padding:2px 10px;margin:3px}
+.chip b{cursor:pointer;color:var(--m)}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--m);font-weight:600}
+td,th{border-bottom:1px solid var(--b);padding:7px 6px;text-align:left;vertical-align:top}
+.g td{min-width:150px}.en{display:grid;gap:3px;border:1px solid var(--b);border-radius:6px;padding:4px;margin-bottom:4px}
+.en select,.en input{font-size:13px;padding:4px 6px;width:100%}.en .rr{display:flex;gap:4px}
+.bd{display:inline-block;border-radius:4px;padding:1px 8px;font-size:13px}.normal{background:var(--ok)}.entfall{background:var(--no)}.vertretung{background:var(--vt)}
+.m{color:var(--m);font-size:13px}.fr{color:var(--m)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--t);color:var(--bg);padding:8px 14px;border-radius:6px;display:none;z-index:9}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+</head><body><div id="app"></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DAYS=['Mo','Di','Mi','Do','Fr'],H=9,SC={gym:'Gymnasium',gem:'Gemeinschaftsschule'},uid=()=>Math.random().toString(36).slice(2,8);
+const TH=[['hell','Hell'],['dunkel','Dunkel'],['blau','Blau'],['gruen','Grün'],['violett','Violett'],['sand','Sand']];
+let S=null,role=null,reg=false,tab='subj',cur=null,scls=null,unsub=null;
+const iso=d=>d.toLocaleDateString('sv');
+let date=(()=>{const d=new Date();while([0,6].includes(d.getDay()))d.setDate(d.getDate()+1);return iso(d)})();
+function setTheme(v){document.documentElement.dataset.theme=v;try{localStorage.setItem('vp_theme',v)}catch(e){}}
+try{setTheme(localStorage.getItem('vp_theme')||'hell')}catch(e){setTheme('hell')}
+const themeSel=()=>`<select onchange="setTheme(this.value)">${TH.map(([k,l])=>`<option value="${k}" ${document.documentElement.dataset.theme===k?'selected':''}>${l}</option>`).join('')}</select>`;
+const nm=(l,id)=>(l.find(x=>x.id===id)||{}).name||'';
+const byC=(a,b)=>a.grade-b.grade||a.name.localeCompare(b.name),byAge=(a,b)=>byC(a.c,b.c)||a.h-b.h;
+const cell=(c,d,h)=>(c.tt[d]||{})[h]||[];
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2800)}
+function norm(d){d=JSON.parse(JSON.stringify(d));d.subj=d.subj||[];d.classes=d.classes||[];d.teachers=d.teachers||[];
+  d.classes.forEach(c=>{c.school=c.school||'gym';c.grade=c.grade||parseInt(c.name)||5;c.tt=c.tt||{};for(const k in c.tt)for(const h in c.tt[k])if(!Array.isArray(c.tt[k][h]))c.tt[k][h]=[c.tt[k][h]]});
+  d.teachers.forEach(t=>{t.sch=t.sch||[];t.subs=t.subs||[]});return d}
+async function save(){try{await FB.save(S.id,JSON.parse(JSON.stringify(S)))}catch(e){toast('Speichern fehlgeschlagen')}}
+async function login(){
+  const id=$('#sid').value.trim().toLowerCase().replace(/[^a-z0-9-]/g,''),pw=$('#pw').value;
+  if(!id||!pw)return toast('Schul-ID und Passwort eingeben');
+  try{
+    if(reg){const p2=$('#pw2').value;
+      if(pw.length<6||p2.length<6)return toast('Beide Passwörter brauchen mindestens 6 Zeichen');
+      if(p2===pw)return toast('Zwei verschiedene Passwörter nötig');
+      S={id,subj:[],teachers:[],classes:[],abs:{},ov:{},note:{},ready:false};await FB.register(id,pw,p2,S);role='admin';
+    }else{const r=await FB.login(id,pw);if(!r)return toast('Schul-ID oder Passwort falsch');role=r==='admin'?'admin':'student';
+      let d;try{d=await FB.get(id)}catch(e){await FB.out();role=null;return toast(e.message==='locked'?'Der Plan ist noch nicht freigegeben':'Fehler beim Laden')}
+      if(!d){await FB.out();role=null;return toast('Schule nicht gefunden')}
+      S=norm(d);}
+  }catch(e){return toast(e.message==='taken'?'Diese Schul-ID ist schon vergeben':'Fehler: '+(e.code||e.message))}
+  if(role==='student')unsub=FB.watch(S.id,d=>{S=norm(d);render()});
+  tab=!S.subj.length?'subj':!S.teachers.length?'teach':!S.classes.length?'cls':'plan';
+  const f=[...S.classes].sort(byC)[0];cur=scls=f&&f.id;render();
+}
+function out(){if(unsub)unsub();FB.out();S=null;role=null;render()}
+const sc=(t,e,c)=>(t.subs.includes(e.s)?2:0)+(!t.sch.length||t.sch.includes(c.school)?1:0);
+function plan(d){
+  const wd=(new Date(d+'T12:00').getDay()+6)%7;if(wd>4)return null;
+  const abs=S.abs[d]||[],rows=[],used={};
+  for(let h=0;h<H;h++){
+    const busy=new Set();S.classes.forEach(c=>cell(c,wd,h).forEach(e=>e.t&&busy.add(e.t)));
+    const free0=S.teachers.filter(t=>!abs.includes(t.id)&&!busy.has(t.id));
+    S.classes.forEach(c=>cell(c,wd,h).forEach((e,i)=>{
+      if(!e.s&&!e.t)return;
+      const key=[d,c.id,h,i].join('|'),ov=S.ov[key]||{},isAbs=abs.includes(e.t);let st='normal',tch=e.t;
+      if(isAbs){const f=free0.filter(t=>!(used[h]||[]).includes(t.id)).sort((a,b)=>sc(b,e,c)-sc(a,e,c));
+        if(f.length){st='vertretung';tch=f[0].id;(used[h]=used[h]||[]).push(f[0].id)}else st='entfall'}
+      if(ov.m==='entfall')st='entfall';else if(ov.m==='normal'){st='normal';tch=e.t}else if((ov.m||'').startsWith('t:')){st='vertretung';tch=ov.m.slice(2)}
+      rows.push({c,h,e,st,tch,ov,isAbs,free:free0,key,room:ov.r!=null?ov.r:(e.r||'')});
+    }));}
+  return rows;
+}
+const badge=r=>r.st==='entfall'?'<span class="bd entfall">Entfall</span>':r.st==='vertretung'?'<span class="bd vertretung">Vertretung: '+esc(nm(S.teachers,r.tch))+'</span>':'<span class="bd normal">Findet statt</span>';
+const clsOpts=sel=>Object.keys(SC).map(k=>{const l=S.classes.filter(c=>c.school===k).sort(byC);return l.length?`<optgroup label="${SC[k]}">${l.map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.name)}</option>`).join('')}</optgroup>`:''}).join('');
+const dateInp=()=>`<input type="date" value="${date}" onchange="date=this.value;render()">`;
+function loginHTML(){return `<div class="card" style="max-width:420px;margin:8vh auto"><div class="row sp"><h1>Vertretungsplan</h1>${themeSel()}</div><p class="m">${reg?'Neue Schule anlegen':'Mit Schul-ID und Passwort anmelden'}</p>
+<div style="display:grid;gap:8px"><input id="sid" placeholder="Schul-ID (z. B. gym-weissenfels)" autocapitalize="off">
+<input id="pw" type="password" placeholder="${reg?'Admin-Passwort':'Passwort'}">${reg?'<input id="pw2" type="password" placeholder="Schüler-Passwort">':''}
+<button class="p" onclick="login()">${reg?'Schule anlegen':'Anmelden'}</button>
+<button onclick="reg=!reg;render()">${reg?'Zurück zur Anmeldung':'Neue Schule anlegen'}</button></div></div>`}
+const hdr=()=>`<div class="row sp"><h1>${esc(S.id)} <span class="m">${role==='admin'?'Admin':'Schüler'}</span></h1><div class="row">${themeSel()}<button onclick="out()">Abmelden</button></div></div>`;
+function studentHTML(){
+  if(!S.classes.find(c=>c.id===scls)){const f=[...S.classes].sort(byC)[0];scls=f&&f.id}
+  const wk=plan(date),rows=(wk||[]).filter(r=>r.c.id===scls),n=S.note[date];
+  return hdr()+`<div class="card"><div class="row"><select onchange="scls=this.value;render()">${clsOpts(scls)}</select>${dateInp()}</div>
+${wk===null?'<p>Am Wochenende ist kein Unterricht.</p>':`<div class="w"><table><tr><th>Std.</th><th>Fach</th><th>Lehrer</th><th>Raum</th><th>Status</th><th>Hinweis</th></tr>
+${Array.from({length:H},(_,h)=>{const l=rows.filter(r=>r.h===h);return l.length?l.map(r=>`<tr><td>${h+1}</td><td>${esc(nm(S.subj,r.e.s))}</td><td>${esc(nm(S.teachers,r.tch))}</td><td>${esc(r.room)}</td><td>${badge(r)}</td><td>${esc(r.ov.task||'')}</td></tr>`).join(''):`<tr class="fr"><td>${h+1}</td><td colspan="5">Kein Unterricht</td></tr>`}).join('')}</table></div>`}</div>
+${n?`<div class="card"><h2>Zusatzinfos</h2><div style="white-space:pre-wrap">${esc(n)}</div></div>`:''}`}
+function adminHTML(){
+  const lock={teach:!S.subj.length,cls:!S.teachers.length,plan:!S.classes.length};
+  const T=[['subj','1 Fächer'],['teach','2 Lehrer'],['cls','3 Klassen'],['plan','Vertretung']];
+  return hdr()+`<div class="tabs">${T.map(([k,l])=>`<button class="${tab===k?'on':''}" ${lock[k]?'disabled':''} onclick="tab='${k}';render()">${l}</button>`).join('')}</div>`+({subj,teach,cls,plan:planTab}[tab])()}
+const subj=()=>`<div class="card"><h2>Fächer</h2><div class="row"><input id="n1" placeholder="Fach, z. B. Mathe"><button class="p" onclick="add('subj','n1')">Hinzufügen</button></div>
+<div>${S.subj.map(s=>`<span class="chip">${esc(s.name)}<b onclick="del('subj','${s.id}')">×</b></span>`).join('')}</div></div>`;
+const teach=()=>`<div class="card"><h2>Lehrer</h2><p class="m">Ohne Schulauswahl darf ein Lehrer an beiden Schulen eingesetzt werden.</p><div class="row"><input id="n2" placeholder="Name"><button class="p" onclick="add('teachers','n2')">Hinzufügen</button></div>
+<div class="w"><table>${S.teachers.map(t=>`<tr><td>${esc(t.name)}</td><td>${Object.keys(SC).map(k=>`<label class="chip"><input type="checkbox" ${t.sch.includes(k)?'checked':''} onchange="tsel('${t.id}','sch','${k}')">${k.toUpperCase()}</label>`).join('')}</td><td>${S.subj.map(s=>`<label class="chip"><input type="checkbox" ${t.subs.includes(s.id)?'checked':''} onchange="tsel('${t.id}','subs','${s.id}')">${esc(s.name)}</label>`).join('')}</td><td><b style="cursor:pointer" onclick="del('teachers','${t.id}')">×</b></td></tr>`).join('')}</table></div></div>`;
+function cls(){const c=S.classes.find(x=>x.id===cur)||S.classes[0];
+  const opt=(l,id,k)=>`<option value="">–</option>`+l.map(x=>`<option value="${x.id}" ${x.id===k?'selected':''}>${esc(x.name)}</option>`).join('');
+  return `<div class="card"><h2>Klassen</h2><div class="row"><input id="n3" placeholder="Klasse, z. B. 7a" size="8">
+<select id="sc">${Object.keys(SC).map(k=>`<option value="${k}">${SC[k]}</option>`).join('')}</select>
+<select id="gr">${[5,6,7,8,9,10,11,12,13].map(g=>`<option value="${g}">Klassenstufe ${g}</option>`).join('')}</select><button class="p" onclick="addCls()">Hinzufügen</button></div>
+${c?`<div class="row" style="margin-top:10px"><select onchange="cur=this.value;render()">${clsOpts(c.id)}</select><button onclick="del('classes','${c.id}')">Klasse löschen</button></div>`:''}</div>
+${c?`<div class="card"><h2>Stundenplan ${esc(c.name)} (${SC[c.school]})</h2><p class="m">Leere Stunden gelten als Kein Unterricht. Für Kurse mehrere Einträge in dieselbe Stunde legen.</p>
+<div class="w"><table class="g"><tr><th></th>${DAYS.map(d=>`<th>${d}</th>`).join('')}</tr>
+${Array.from({length:H},(_,h)=>`<tr><td>${h+1}</td>${DAYS.map((_,d)=>{const a=cell(c,d,h),ts=S.teachers.filter(t=>!t.sch.length||t.sch.includes(c.school));
+return `<td>${a.map((e,i)=>`<div class="en"><select onchange="ce('${c.id}',${d},${h},${i},'s',this.value)">${opt(S.subj,0,e.s)}</select><select onchange="ce('${c.id}',${d},${h},${i},'t',this.value)">${opt(ts,0,e.t)}</select><div class="rr"><input placeholder="Raum" value="${esc(e.r||'')}" onchange="ce('${c.id}',${d},${h},${i},'r',this.value)"><button onclick="ce('${c.id}',${d},${h},${i},'x')">×</button></div></div>`).join('')}${a.length?'':'<div class="fr">kein Unterricht</div>'}<button onclick="ce('${c.id}',${d},${h},-1)">+ Fach/Kurs</button></td>`}).join('')}</tr>`).join('')}</table></div></div>`:''}`}
+function planTab(){
+  const rows=plan(date),abs=S.abs[date]||[],sh=rows?rows.filter(r=>r.isAbs||r.ov.m||r.ov.task).sort(byAge):[];
+  return `<div class="card"><div class="row sp"><div class="row">${dateInp()}<button class="p" onclick="pdf()">PDF erstellen</button></div>
+<button class="${S.ready?'':'p'}" onclick="S.ready=!S.ready;save();render()">${S.ready?'Schüler-Zugang sperren':'Schüler-Zugang freigeben'}</button></div>
+<p class="m">${S.ready?'Schüler sind freigeschaltet: Schul-ID und Schüler-Passwort weitergeben.':'Noch nicht freigegeben. Schüler können sich erst nach der Freigabe anmelden.'}</p></div>
+${rows===null?'<div class="card">Am Wochenende ist kein Unterricht.</div>':`<div class="card"><h2>Fehlende Lehrer</h2>${S.teachers.map(t=>`<label class="chip"><input type="checkbox" ${abs.includes(t.id)?'checked':''} onchange="tabs('${t.id}')">${esc(t.name)}</label>`).join('')}</div>
+<div class="card"><h2>Betroffene Stunden (jüngste Klasse zuerst)</h2><div class="w"><table><tr><th>Klasse</th><th>Std.</th><th>Fach</th><th>Lehrer</th><th>Status</th><th>Ändern</th><th>Raum</th><th>Aufgabe/Hinweis</th></tr>
+${sh.map(r=>`<tr><td>${esc(r.c.name)} <span class="m">${r.c.school.toUpperCase()}</span></td><td>${r.h+1}</td><td>${esc(nm(S.subj,r.e.s))}</td><td>${esc(nm(S.teachers,r.e.t))}</td><td>${badge(r)}</td>
+<td><select onchange="ov('${r.key}','m',this.value)"><option value="">Automatisch</option><option value="entfall" ${r.ov.m==='entfall'?'selected':''}>Entfall</option><option value="normal" ${r.ov.m==='normal'?'selected':''}>Findet statt</option>${S.teachers.filter(t=>r.free.some(f=>f.id===t.id)||r.ov.m==='t:'+t.id).map(t=>`<option value="t:${t.id}" ${r.ov.m==='t:'+t.id?'selected':''}>Vertretung: ${esc(t.name)}</option>`).join('')}</select></td>
+<td><input size="5" value="${esc(r.room)}" onchange="ov('${r.key}','r',this.value)"></td>
+<td><input value="${esc(r.ov.task||'')}" placeholder="z. B. Aufgabe S. 42" onchange="ov('${r.key}','task',this.value)"></td></tr>`).join('')||'<tr><td colspan="8" class="m">Keine betroffenen Stunden. Fehlende Lehrer oben markieren.</td></tr>'}</table></div>
+<p class="m">Automatisch: freie Lehrer (bevorzugt mit passendem Fach und Schule) übernehmen, sonst Entfall.</p></div>
+<div class="card"><h2>Zusatzinfos für Schüler (unter dem Plan und im PDF)</h2><textarea onchange="S.note[date]=this.value;save()">${esc(S.note[date]||'')}</textarea></div>`}`}
+function pdf(){
+  if(!window.jspdf)return toast('PDF-Bibliothek nicht geladen');
+  const rows=(plan(date)||[]).filter(r=>r.isAbs||r.ov.m||r.ov.task).sort(byAge),ab=(S.abs[date]||[]).map(i=>nm(S.teachers,i)).join(', ');
+  const doc=new window.jspdf.jsPDF({orientation:'landscape'}),dt=new Date(date+'T12:00').toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'});
+  doc.setFontSize(16);doc.text('Vertretungsplan - '+dt,14,16);doc.setFontSize(10);doc.text('Fehlende Lehrer: '+(ab||'keine'),14,23);
+  doc.autoTable({startY:28,head:[['Klasse','Std.','Fach','Lehrer','Status','Vertretung','Raum','Aufgabe/Hinweis']],
+    body:rows.map(r=>[r.c.name+' ('+r.c.school.toUpperCase()+')',r.h+1,nm(S.subj,r.e.s),nm(S.teachers,r.e.t),r.st==='entfall'?'Entfall':r.st==='vertretung'?'Vertretung':'Findet statt',r.st==='vertretung'?nm(S.teachers,r.tch):'',r.room,r.ov.task||'']),
+    styles:{fontSize:9},headStyles:{fillColor:[30,30,30]}});
+  const n=S.note[date];if(n){let y=doc.lastAutoTable.finalY+10;if(y>180){doc.addPage();y=20}doc.setFontSize(12);doc.text('Zusatzinfos',14,y);doc.setFontSize(10);doc.text(doc.splitTextToSize(n,265),14,y+6)}
+  doc.save('vertretungsplan-'+date+'.pdf');
+}
+function add(k,i){const v=$('#'+i).value.trim();if(!v)return;const o={id:uid(),name:v};if(k==='teachers'){o.subs=[];o.sch=[]}S[k].push(o);save();render()}
+function addCls(){const v=$('#n3').value.trim();if(!v)return;const o={id:uid(),name:v,school:$('#sc').value,grade:+$('#gr').value,tt:{}};S.classes.push(o);cur=o.id;save();render()}
+function del(k,id){S[k]=S[k].filter(x=>x.id!==id);if(k==='classes')cur=(S.classes[0]||{}).id;save();render()}
+function tsel(t,f,v){const x=S.teachers.find(a=>a.id===t);x[f]=x[f].includes(v)?x[f].filter(a=>a!==v):[...x[f],v];save()}
+function ce(c,d,h,i,k,v){const o=S.classes.find(x=>x.id===c);o.tt[d]=o.tt[d]||{};const a=o.tt[d][h]=o.tt[d][h]||[];
+  if(i<0)a.push({s:'',t:'',r:''});else if(k==='x')a.splice(i,1);else a[i][k]=v;save();if(i<0||k==='x')render()}
+function tabs(t){const a=S.abs[date]||[];S.abs[date]=a.includes(t)?a.filter(x=>x!==t):[...a,t];save();render()}
+function ov(k,f,v){S.ov[k]=S.ov[k]||{};S.ov[k][f]=v;save();render()}
+function render(){const y=scrollY;$('#app').innerHTML=S?(role==='admin'?adminHTML():studentHTML()):loginHTML();scrollTo(0,y)}
+render();
+</script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyAKJwDXCZjo13Gd8cbH82QjI3L6yLaSbWc",authDomain:"vertretungsplan-2c64d.firebaseapp.com",projectId:"vertretungsplan-2c64d",storageBucket:"vertretungsplan-2c64d.firebasestorage.app",messagingSenderId:"834849701391",appId:"1:834849701391:web:2c722236d0678c46996d7a"});
+const auth=getAuth(app),fs=getFirestore(app),em=(id,r)=>id+'.'+r+'@vertretungsplan.example';
+window.FB={
+  async register(id,pa,ps,data){
+    try{await createUserWithEmailAndPassword(auth,em(id,'schueler'),ps)}catch(e){if(e.code==='auth/email-already-in-use')throw new Error('taken');throw e}
+    await signOut(auth);await createUserWithEmailAndPassword(auth,em(id,'admin'),pa);await setDoc(doc(fs,'schools',id),data)},
+  async login(id,pw){for(const r of ['admin','schueler']){try{await signInWithEmailAndPassword(auth,em(id,r),pw);return r}catch(e){}}return null},
+  async get(id){try{const x=await getDoc(doc(fs,'schools',id));return x.exists()?x.data():null}catch(e){if(e.code==='permission-denied')throw new Error('locked');throw e}},
+  save:(id,d)=>setDoc(doc(fs,'schools',id),d),
+  watch:(id,cb)=>onSnapshot(doc(fs,'schools',id),x=>{if(x.exists())cb(x.data())},()=>{}),
+  out:()=>signOut(auth)
+};
+</script>
+</body></html>
